@@ -39,7 +39,7 @@ public class Main extends Activity {
     private final Map<String, CheckBox> optBoxes = new LinkedHashMap<>();   // "modId::optionId"
     private final Map<String, ModPackage> mods = new LinkedHashMap<>();
     private volatile boolean busy;
-    private static boolean catalogChecked;   // once per app start
+    private boolean catalogChecked;   // once per app start
 
     // ------------------------------------------------------------------ layout
 
@@ -48,7 +48,7 @@ public class Main extends Activity {
         int pad = dp(16);
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(pad, pad, pad, pad);
         root.setBackgroundColor(Color.rgb(18, 18, 22));
-        TextView title = text("H3VR2 Mod Manager", 26, Color.WHITE); title.setTypeface(Typeface.DEFAULT_BOLD); root.addView(title);
+        TextView title = text("Silky H3VR2 Manager   /   Beta", 23, Color.WHITE); title.setTypeface(Typeface.DEFAULT_BOLD); root.addView(title);
         status = text("", 15, Color.rgb(190, 190, 200)); status.setPadding(0, dp(6), 0, dp(10)); root.addView(status);
         banner = new LinearLayout(this); banner.setOrientation(LinearLayout.VERTICAL); root.addView(banner);
 
@@ -65,50 +65,24 @@ public class Main extends Activity {
         root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         LinearLayout actions = new LinearLayout(this); actions.setOrientation(LinearLayout.HORIZONTAL); actions.setPadding(0, dp(8), 0, dp(8));
-        apply = button("Apply selection", v -> run(false)); removeAll = button("Remove all mods", v -> run(true));
+        apply = button("Apply selection", v -> run(false)); removeAll = button("Remove Silky mods", v -> new AlertDialog.Builder(this).setTitle("Remove Silky mods?").setMessage("Keeps your imported files and the original manager mods.").setPositiveButton("Remove",(d,w)->run(true)).setNegativeButton("Cancel",null).show());
         actions.addView(apply); actions.addView(removeAll); root.addView(actions);
 
         log = text("", 13, Color.rgb(150, 220, 150)); log.setTypeface(Typeface.MONOSPACE);
         logBox = new ScrollView(this); logBox.addView(log); logBox.setVisibility(View.GONE);
         root.addView(logBox, new LinearLayout.LayoutParams(-1, dp(110)));
+        title.setOnClickListener(v->{
+            try(InputStream in=getAssets().open("LICENSE.txt")){
+                new AlertDialog.Builder(this).setTitle("Based on H3VR2 Mod Manager").setMessage(new java.util.Scanner(in,"UTF-8").useDelimiter("\\A").next()).setPositiveButton("Close",null).show();
+            }catch(IOException e){append(e.toString());}
+        });
         setContentView(root);
     }
 
     @Override protected void onResume() {
         super.onResume();
-        Intent in = getIntent();
-        if (in.hasExtra("catalog")) prefs().edit().putString("catalog_url", in.getStringExtra("catalog")).apply();   // testing/override
-        if (!busy) refresh(true);
-        if (in.hasExtra("importFile")) { importMod(Uri.fromFile(new File(in.getStringExtra("importFile")))); in.removeExtra("importFile"); refresh(false); }
-        if (in.hasExtra("select")) {
-            List<String> want = Arrays.asList(in.getStringExtra("select").split(","));
-            for (Map.Entry<String, CheckBox> e : boxes.entrySet()) e.getValue().setChecked(want.contains(e.getKey()));
-            for (Map.Entry<String, CheckBox> e : optBoxes.entrySet()) e.getValue().setChecked(want.contains(e.getKey()));
-            in.removeExtra("select");
-            if (in.getBooleanExtra("apply", false)) { in.removeExtra("apply"); run(false); }
-        }
-        if (in.hasExtra("snapshot")) { in.removeExtra("snapshot"); getWindow().getDecorView().postDelayed(this::snapshot, 2500); }
+        if (!busy) refresh(false);
         if (!catalogChecked) { catalogChecked = true; checkCatalog(); }
-    }
-
-    @Override protected void onNewIntent(Intent i) {
-        super.onNewIntent(i); setIntent(i);
-        // app self-update: Android asks the user to confirm the install
-        if (i.hasExtra(PackageInstaller.EXTRA_STATUS)) {
-            int st = i.getIntExtra(PackageInstaller.EXTRA_STATUS, -1);
-            if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) { Intent c = i.getParcelableExtra(Intent.EXTRA_INTENT); if (c != null) startActivity(c); }
-            else if (st != PackageInstaller.STATUS_SUCCESS) append("App update failed: " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
-        }
-    }
-
-    /** Debug aid: adb shell am start -n com.h3vr2mods.manager/.Main --ez snapshot true  ->  files/snap.png */
-    private void snapshot() {
-        try {
-            View v = getWindow().getDecorView();
-            Bitmap bm = Bitmap.createBitmap(v.getWidth(), v.getHeight(), Bitmap.Config.ARGB_8888);
-            v.draw(new android.graphics.Canvas(bm));
-            try (FileOutputStream o = new FileOutputStream(new File(getExternalFilesDir(null), "snap.png"))) { bm.compress(Bitmap.CompressFormat.PNG, 100, o); }
-        } catch (Exception e) { Log.e(TAG, "snapshot", e); }
     }
 
     // ------------------------------------------------------------------ state of things
@@ -128,20 +102,17 @@ public class Main extends Activity {
         else s.append("Game version ").append(game.versionName).append("\n");
         if (game != null && !canAccess) s.append("Tap \"Allow access to game files\" and turn on \"Allow from this source\". This app needs it to put mod files in the game's folder.\n");
         if (canAccess && !BASE.exists()) s.append("Start the game once so it finishes downloading its content.\n");
-        boolean installed = new File(GAME_DIR, Patcher.FIRST).exists();
+        boolean installed = new File(GAME_DIR, Patcher.FIRST).exists() || new File(GAME_DIR,Patcher.LAST).exists();
         List<String> names = new ArrayList<>(); for (String id : st.mods) if (!id.contains("::")) names.add(mods.containsKey(id) ? mods.get(id).name : id);
-        s.append(installed ? "Installed mods: " + (names.isEmpty() ? "?" : String.join(", ", names)) : "No mods installed.");
+        s.append(installed ? "Silky mods: " + (names.isEmpty() ? "?" : String.join(", ", names)) : "No Silky mods active.");
         s.append("\nClose the game before applying changes. Weapons appear in the item spawner under \"Modded\".");
+        if(new File(GAME_DIR,Patcher.LEGACY_FIRST).exists())s.append("\nOriginal mod pack detected. Keep it in place until you remove Silky mods.");
         status.setText(s);
         for (Map.Entry<String, CheckBox> e : boxes.entrySet()) e.getValue().setChecked(st.mods.contains(e.getKey()));
         for (Map.Entry<String, CheckBox> e : optBoxes.entrySet()) e.getValue().setChecked(st.mods.contains(e.getKey()));
         boolean ready = game != null && canAccess && BASE.exists();
-        apply.setEnabled(ready && !busy); removeAll.setEnabled(ready && installed && !busy);
-        // after a game update the old add-on files no longer match: rebuild them from the new game files
-        if (ready && autoReapply && installed && !st.matches(game, BASE)) {
-            append("The game was updated since mods were installed; re-applying them for the new version…");
-            run(false);
-        }
+        apply.setEnabled(ready && !busy); removeAll.setEnabled(canAccess && installed && !busy);
+        if(installed && !st.matches(game,BASE))append("Game data changed. Remove Silky mods or reapply compatible mods before playing.");
     }
 
     private File importedDir() { File d = new File(getFilesDir(), "imported"); d.mkdirs(); return d; }
@@ -163,6 +134,7 @@ public class Main extends Activity {
             try {
                 ModPackage m = new ModPackage(f);
                 ModPackage old = mods.get(m.id);
+                if ("Silky_Cursed".equals(m.id) && old!=null) continue;
                 if (old == null || m.version >= old.version) mods.put(m.id, m);   // newest copy wins
             } catch (Exception e) { append(f.getName() + ": " + e.getMessage()); }
         }
@@ -177,7 +149,12 @@ public class Main extends Activity {
         CheckBox cb = new CheckBox(this); boxes.put(m.id, cb); r.addView(cb);
         byte[] icon = m.icon();
         if (icon != null) {
-            Bitmap bm = BitmapFactory.decodeByteArray(icon, 0, icon.length);
+            BitmapFactory.Options bounds=new BitmapFactory.Options();
+            bounds.inJustDecodeBounds=true;
+            BitmapFactory.decodeByteArray(icon,0,icon.length,bounds);
+            bounds.inJustDecodeBounds=false;bounds.inSampleSize=1;
+            while(Math.max(bounds.outWidth,bounds.outHeight)/bounds.inSampleSize>512)bounds.inSampleSize*=2;
+            Bitmap bm = BitmapFactory.decodeByteArray(icon, 0, icon.length,bounds);
             ImageView iv = new ImageView(this); iv.setImageBitmap(bm); iv.setAdjustViewBounds(true);
             r.addView(iv, new LinearLayout.LayoutParams(dp(150), dp(60)));
         }
@@ -241,58 +218,27 @@ public class Main extends Activity {
 
     private ModPackage keep(File tmp) throws IOException {
         ModPackage m = new ModPackage(tmp);
+        if ("Silky_Cursed".equals(m.id))throw new IOException("Cursed is already bundled");
         File dst = new File(importedDir(), m.id.replaceAll("[^A-Za-z0-9_.-]", "_") + ".h3mod");
-        dst.delete();
-        if (!tmp.renameTo(dst)) throw new IOException("could not store the mod");
+        java.nio.file.Files.move(tmp.toPath(),dst.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         return new ModPackage(dst);
     }
 
     // ------------------------------------------------------------------ online catalog
 
-    private SharedPreferences prefs() { return getSharedPreferences("settings", MODE_PRIVATE); }
-    private String catalogUrl() { return prefs().getString("catalog_url", Catalog.DEFAULT_URL); }
-
-    /** Fetches the catalog; updates downloaded mods automatically and offers new mods and app updates. */
     private void checkCatalog() {
-        String url = catalogUrl();
-        if (url == null || url.isEmpty()) return;
         new Thread(() -> {
             try {
-                Catalog c = Catalog.fetch(url);
-                // automatic updates of mods the player already has
-                List<String> updated = new ArrayList<>();
-                Map<String, ModPackage> have = new HashMap<>(mods);
-                for (Catalog.Entry e : c.mods) {
-                    ModPackage m = have.get(e.id);
-                    if (m == null || e.version <= m.version) continue;
-                    File tmp = new File(importedDir(), "download.tmp");
-                    Catalog.download(e.url, tmp);
-                    keep(tmp); updated.add(e.name);
-                }
-                runOnUiThread(() -> {
-                    if (!updated.isEmpty()) {
-                        append("Updated: " + String.join(", ", updated));
-                        refresh(false);
-                        State st = State.load(this);
-                        boolean installedOne = false; for (String n : st.mods) for (ModPackage m : mods.values()) if (m.id.equals(n) && updated.contains(m.name)) installedOne = true;
-                        if (installedOne && new File(GAME_DIR, Patcher.FIRST).exists()) { append("Re-applying updated mods…"); run(false); }
-                    }
-                    showCatalog(c);
-                });
-            } catch (Exception e) { Log.w(TAG, "catalog", e); append("Couldn't check for online mods (" + e.getMessage() + ")"); }
+                Catalog c=Catalog.fetch(Catalog.DEFAULT_URL);
+                runOnUiThread(()->showCatalog(c));
+            } catch(Exception e){append("Online catalog unavailable. Local mods still work.");}
         }).start();
     }
 
     private void showCatalog(Catalog c) {
         online.removeAllViews(); banner.removeAllViews();
-        long mine = 0; try { mine = getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode(); } catch (Exception ignored) { }
-        if (c.app != null && c.app.versionCode > mine && c.app.url != null) {
-            Button up = button("Update the mod manager to " + (c.app.versionName == null ? "the latest version" : c.app.versionName), v -> updateApp(c.app));
-            banner.addView(up);
-            if (c.app.notes != null) banner.addView(text(c.app.notes, 13, Color.rgb(170, 200, 240)));
-        }
         List<Catalog.Entry> fresh = new ArrayList<>();
-        for (Catalog.Entry e : c.mods) if (!mods.containsKey(e.id)) fresh.add(e);
+        for (Catalog.Entry e : c.mods) if (!mods.containsKey(e.id) || mods.get(e.id).version<e.version) fresh.add(e);
         if (fresh.isEmpty()) return;
         TextView h = text("Available online", 18, Color.WHITE); h.setTypeface(Typeface.DEFAULT_BOLD); h.setPadding(0, dp(10), 0, dp(6));
         online.addView(h);
@@ -307,11 +253,13 @@ public class Main extends Activity {
             r.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
             Button dl = button("Download", null);
             dl.setOnClickListener(v -> {
-                dl.setEnabled(false); dl.setText("Downloading…");
+                if(busy)return; dl.setEnabled(false); dl.setText("Downloading…");
                 new Thread(() -> {
                     try {
-                        File tmp = new File(importedDir(), "download.tmp");
-                        Catalog.download(e.url, tmp); ModPackage m = keep(tmp);
+                        File tmp = File.createTempFile("download-", ".tmp", importedDir());
+                        Catalog.download(e.url,tmp);
+                        if(!e.id.equals(new ModPackage(tmp).id))throw new IOException("Catalog ID mismatch");
+                        ModPackage m=keep(tmp);
                         append("Downloaded " + m.name + ". Tick it and tap Apply selection.");
                         runOnUiThread(() -> { refresh(false); showCatalog(c); });
                     } catch (Exception x) { append("Download failed: " + x.getMessage()); runOnUiThread(() -> { dl.setEnabled(true); dl.setText("Download"); }); }
@@ -322,31 +270,11 @@ public class Main extends Activity {
         }
     }
 
-    /** Downloads the new APK and hands it to Android's installer (the player confirms). */
-    private void updateApp(Catalog.App a) {
-        append("Downloading the new version of the mod manager…");
-        new Thread(() -> {
-            try {
-                byte[] apk = Catalog.get(a.url);
-                PackageInstaller pi = getPackageManager().getPackageInstaller();
-                PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-                p.setAppPackageName(getPackageName());
-                int id = pi.createSession(p);
-                try (PackageInstaller.Session s = pi.openSession(id)) {
-                    try (OutputStream o = s.openWrite("update.apk", 0, apk.length)) { o.write(apk); s.fsync(o); }
-                    Intent cb = new Intent(this, Main.class).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                    PendingIntent pend = PendingIntent.getActivity(this, 7, cb, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-                    s.commit(pend.getIntentSender());
-                }
-            } catch (Exception e) { append("App update failed: " + e.getMessage()); }
-        }).start();
-    }
-
     // ------------------------------------------------------------------ applying
 
     private void run(boolean removeEverything) {
         if (busy) return;
-        busy = true; apply.setEnabled(false); removeAll.setEnabled(false);
+
         List<ModPackage> chosen = new ArrayList<>();
         List<String> selection = new ArrayList<>();
         if (!removeEverything) for (Map.Entry<String, CheckBox> e : boxes.entrySet()) {
@@ -355,14 +283,20 @@ public class Main extends Activity {
             m.options.clear();
             for (Map.Entry<String, CheckBox> o : optBoxes.entrySet())
                 if (o.getKey().startsWith(m.id + "::") && o.getValue().isChecked()) { m.options.add(o.getKey().substring(m.id.length() + 2)); selection.add(o.getKey()); }
+            if("Silky_Cursed".equals(m.id)&&(gameInfo()==null||!"20261221A".equals(gameInfo().versionName))){
+                append("Cursed requires game build 20261221A.");return;
+            }
             chosen.add(m);
         }
+        if(!removeEverything && chosen.isEmpty()){append("Select a mod or use Remove Silky mods.");return;}
+        busy=true;apply.setEnabled(false);removeAll.setEnabled(false);addFile.setEnabled(false);
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         new Thread(() -> {
             try {
                 PackageInfo game = gameInfo();
                 if (chosen.isEmpty()) {
                     Patcher.uninstall(GAME_DIR); State.save(this, new ArrayList<>(), game, BASE);
-                    append("All mods removed. The game is back to normal.");
+                    append("Silky mods removed.");
                 } else {
                     Patcher.Result r = Patcher.apply(BASE, chosen, GAME_DIR, this::append);
                     List<String> ids = new ArrayList<>();
@@ -377,15 +311,20 @@ public class Main extends Activity {
             } catch (Throwable t) {
                 Log.e(TAG, "apply failed", t);
                 append("Failed: " + t);
-                Patcher.uninstall(GAME_DIR);
-                append("Mod files removed so the game still starts normally.");
+
             } finally {
-                busy = false; runOnUiThread(() -> refresh(false));
+                runOnUiThread(()->{
+                    busy=false;addFile.setEnabled(true);
+                    getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    refresh(false);
+                });
             }
         }).start();
     }
 
     // ------------------------------------------------------------------ helpers
+
+    @Override public void onBackPressed(){if(!busy)super.onBackPressed();}
 
     private void restart() {
         Intent i = Intent.makeRestartActivityTask(new android.content.ComponentName(this, Main.class));

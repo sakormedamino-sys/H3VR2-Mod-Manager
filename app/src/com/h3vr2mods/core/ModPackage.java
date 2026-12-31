@@ -19,6 +19,7 @@ public final class ModPackage {
         try (ZipFile z = new ZipFile(f)) {
             ZipEntry e = z.getEntry("mod.json");
             if (e == null) throw new IOException(f.getName() + ": no mod.json");
+            if(e.getSize()>16*1024*1024)throw new IOException("Manifest too large");
             meta = Json.obj(Json.parse(new String(readAll(z.getInputStream(e)), StandardCharsets.UTF_8)));
         }
         id = (String) meta.get("id");
@@ -26,12 +27,17 @@ public final class ModPackage {
         description = meta.containsKey("description") ? (String) meta.get("description") : "";
         kind = meta.containsKey("kind") ? (String) meta.get("kind") : "mod";
         version = meta.get("version") instanceof Number ? ((Number) meta.get("version")).longValue() : 0;
+        if(id==null||id.trim().isEmpty()||id.contains("::")||name==null)throw new IOException("Missing or invalid mod ID or name");
+        for(Map<String,Object> opt:optionList())if(!(opt.get("id") instanceof String)||!(opt.get("name") instanceof String))throw new IOException("Invalid mod option");
         long fmt = (Long) meta.get("format"); if (fmt != 2L) throw new IOException(f.getName() + ": made for a different version of the mod manager (format " + fmt + ")");
     }
 
     public byte[] entry(String path) throws IOException {
         try (ZipFile z = new ZipFile(file)) {
-            ZipEntry e = z.getEntry(path); return e == null ? null : readAll(z.getInputStream(e));
+            ZipEntry e = z.getEntry(path);
+            if(e==null)throw new IOException("Missing file "+path);
+            if(e.getSize()>(path.equals("icon.png")?4194304L:134217728L))throw new IOException("Entry too large: "+path);
+            return readAll(z.getInputStream(e));
         }
     }
 

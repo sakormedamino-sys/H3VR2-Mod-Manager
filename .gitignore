@@ -13,3 +13,6 @@ __pycache__/
 # third-party models (check licences before adding)
 tools/weapon-builder/models/*
 !tools/weapon-builder/models/README.md
+
+*.p12
+*.idsig

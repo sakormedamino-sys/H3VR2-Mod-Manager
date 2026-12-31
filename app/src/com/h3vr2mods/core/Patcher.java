@@ -7,8 +7,8 @@ import java.util.*;
 
 /**
  * Applies mods (format 2) to the player's own game content and writes two add-on packs:
- *   footlong.aaa_mods.hdog  patched core bundle + mod bundles (read first, so its core bundle wins)
- *   footlong.zzz_mods.hdog  merged manifest (read last, so its manifest wins)
+ *   footlong.aa0_silky.hdog  patched core bundle + mod bundles (read first, so its core bundle wins)
+ *   footlong.zzzy_silky.hdog  merged manifest (read last, so its manifest wins)
  *
  * A mod is a list of operations against the game as it is on the headset: clone game objects and
  * edit their fields, edit existing game objects, and build item bundles by cloning a game item's
@@ -16,7 +16,7 @@ import java.util.*;
  * game updates unless the things they refer to are removed or renamed.
  */
 public final class Patcher {
-    public static final String FIRST = "footlong.aaa_mods.hdog", LAST = "footlong.zzz_mods.hdog";
+    public static final String FIRST = "footlong.aa0_silky.hdog", LAST = "footlong.zzzy_silky.hdog";
     /** Mod features this patcher understands; a mod with a higher "min_app" is skipped with a clear message. */
     public static final long FORMAT_LEVEL = 4;
     public static final String CORE = "footlong.base";
@@ -25,27 +25,69 @@ public final class Patcher {
 
     public static final class Result { public final List<String> installed = new ArrayList<>(); public final Map<String, String> skipped = new LinkedHashMap<>(); }
 
-    public static void uninstall(File gameDir) { new File(gameDir, FIRST).delete(); new File(gameDir, LAST).delete(); }
-
-    public static Result apply(File basePack, List<ModPackage> mods, File outDir, Log log) throws Exception {
-        Result res = new Result();
-        List<ModPackage> todo = new ArrayList<>(mods);
-        while (true) {
-            if (todo.isEmpty()) { uninstall(outDir); log.log("No mods to install; add-on files removed."); return res; }
-            try {
-                build(basePack, todo, outDir, log);
-                for (ModPackage m : todo) res.installed.add(m.name);
-                log.log("Installed " + todo.size() + " mod(s).");
-                return res;
-            } catch (Failed f) {
-                res.skipped.put(f.mod.name, f.getMessage());
-                log.log("Skipping " + f.mod.name + ": " + f.getMessage());
-                todo.remove(f.mod);
-            }
-        }
+    public static final String LEGACY_FIRST="footlong.aaa_mods.hdog", LEGACY_LAST="footlong.zzz_mods.hdog";
+    public static synchronized void uninstall(File dir) throws IOException {
+        for(String name:new String[]{LAST,FIRST}) java.nio.file.Files.deleteIfExists(new File(dir,name).toPath());
     }
-
-    private static final class Failed extends Exception { final ModPackage mod; Failed(ModPackage m, String msg) { super(msg); mod = m; } }
+    private static String snapshot(File dir) throws IOException {
+        String[] files=dir.list();
+        if(files==null) throw new IOException("Cannot access game folder");
+        Arrays.sort(files);
+        StringBuilder stamp=new StringBuilder();
+        for(String name:files){
+            if(!name.endsWith(".hdog")||name.equals(FIRST)||name.equals(LAST)) continue;
+            if(!name.equals(LEGACY_FIRST)&&!name.equals(LEGACY_LAST)&&!name.equals("footlong.base.hdog"))
+                throw new IOException("Remove the separate overlay first: "+name);
+            File f=new File(dir,name);
+            stamp.append(name).append(f.length()).append('/').append(f.lastModified());
+        }
+        if(new File(dir,LEGACY_FIRST).exists()!=new File(dir,LEGACY_LAST).exists())
+            throw new IOException("Original manager pack incomplete. Reapply there first.");
+        return stamp.toString();
+    }
+    public static synchronized Result apply(File basePack,List<ModPackage> mods,File outDir,Log log) throws Exception {
+        if(mods.isEmpty())throw new IOException("Select at least one mod");
+        if(!outDir.isDirectory()&&!outDir.mkdirs()) throw new IOException("Cannot create output folder");
+        String stamp=snapshot(outDir);
+        File first=new File(outDir,FIRST+".tmp"),last=new File(outDir,LAST+".tmp");
+        File legacy=new File(outDir,LEGACY_FIRST);
+        Result result=new Result();
+        try {
+            try(Hdog.Writer writer=new Hdog.Writer(first);
+                Hdog prior=legacy.exists()?new Hdog(legacy):null){
+                build(basePack,mods,outDir,log,writer,prior,last);
+            }
+            if(!stamp.equals(snapshot(outDir)))throw new IOException("Other mods changed during build");
+            publish(first,last,outDir);
+            for(ModPackage m:mods)result.installed.add(m.name);
+            return result;
+        } finally { first.delete(); last.delete(); }
+    }
+    private static void publish(File first,File last,File dir)throws IOException{
+        File[] targets={new File(dir,FIRST),new File(dir,LAST)};
+        File[] temp={first,last};
+        File[] old={new File(dir,FIRST+".bak"),new File(dir,LAST+".bak")};
+        boolean[] saved=new boolean[2],replaced=new boolean[2];
+        for(File f:old)if(f.exists())throw new IOException("Interrupted switch. Recover backup "+f.getName()+" first.");
+        try {
+            for(int i=0;i<2;i++){
+                if(targets[i].exists()){
+                    if(!targets[i].renameTo(old[i]))throw new IOException("Could not back up "+targets[i]);
+                    saved[i]=true;
+                }
+                if(!temp[i].renameTo(targets[i]))throw new IOException("Could not install "+targets[i]);
+                replaced[i]=true;
+                targets[i].setReadable(true,false);targets[i].setWritable(true,false);
+            }
+        } catch(IOException e){
+            for(int i=1;i>=0;i--){
+                if(replaced[i])targets[i].delete();
+                if(saved[i]&&!old[i].renameTo(targets[i]))e.addSuppressed(new IOException("Recover "+old[i]));
+            }
+            throw e;
+        }
+        for(File f:old)f.delete();
+    }
 
     /** Everything about the player's core bundle we need while applying mods. */
     private static final class Core {
@@ -99,13 +141,21 @@ public final class Patcher {
         }
     }
 
-    private static void build(File basePack, List<ModPackage> mods, File outDir, Log log) throws Exception {
+    private static void build(File basePack, List<ModPackage> mods, File outDir, Log log,Hdog.Writer writer,Hdog prior,File last) throws Exception {
         log.log("Reading game content…");
+        boolean editCore=false;
         Map<String, Object> manifest; UnityBundle bundle; Core c = new Core();
-        Map<String, byte[]> outBundles = new LinkedHashMap<>();
+        Set<String> outBundles = new HashSet<>();
         try (Hdog base = new Hdog(basePack)) {
             manifest = base.manifest();
-            bundle = UnityBundle.read(base.read(CORE));
+            Map<String,Object> stockMap=new HashMap<>(Json.obj(manifest.get("AssetToBundleMap")));
+            if(prior!=null){
+                try(Hdog tail=new Hdog(new File(outDir,LEGACY_LAST))){
+                    if(!Arrays.equals(prior.read("manifest"),tail.read("manifest")))throw new IOException("Original mods out of sync");
+                    manifest=tail.manifest();
+                }
+            }
+            bundle = UnityBundle.read((prior==null?base:prior).read(CORE));
             UnityBundle.Node cabNode = bundle.node(null);
             c.sf = SerializedFile.read(cabNode.data);
             for (SerializedFile.Obj o : c.sf.objects) {
@@ -135,16 +185,19 @@ public final class Patcher {
                         throw new Ops.ModError("needs a newer version of the Mod Manager app");
                     Map<String, Object> core = m.meta.containsKey("core") ? Json.obj(m.meta.get("core")) : new HashMap<>();
                     Map<String, Long> locals = new HashMap<>();
+                    editCore |= !core.isEmpty();
                     applyCore(c, m, core, locals);
                     for (Object oo : Json.arr(m.meta.getOrDefault("options", new ArrayList<>()))) {
                         Map<String, Object> opt = Json.obj(oo);
-                        if (m.options.contains((String) opt.get("id"))) applyCore(c, m, Json.obj(opt.get("core")), locals);
+                        if (m.options.contains((String) opt.get("id"))) { editCore=true; applyCore(c, m, Json.obj(opt.get("core")), locals); }
                     }
+                    int count=0;
                     for (Object bo : m.meta.containsKey("bundles") ? Json.arr(m.meta.get("bundles")) : new ArrayList<>()) {
                         Map<String, Object> b = Json.obj(bo);
+                        if(++count%50==0) log.log("Building "+m.name+" / "+count);
                         String name = (String) b.get("name");
-                        if (outBundles.containsKey(name) || base.byName.containsKey(name)) throw new Ops.ModError("bundle " + name + " already exists");
-                        if (b.containsKey("file")) outBundles.put(name, m.entry((String) b.get("file")));
+                        if (!outBundles.add(name) || base.byName.containsKey(name) || (prior!=null && prior.byName.containsKey(name))) throw new Ops.ModError("bundle " + name + " already exists");
+                        if (b.containsKey("file")) writer.add(name,"UABR", m.entry((String) b.get("file")));
                         else {
                             // donor: {"item": <item key>} -> that item's prefab bundle, or
                             //        {"key": <object key>, "path": [...]} -> the bundle of the asset GUID at that field
@@ -153,36 +206,44 @@ public final class Patcher {
                             String guid = donor.containsKey("item")
                                     ? (String) Json.obj(c.tree(c.key(donorKey)).get("_prefab")).get("_assetGuid")
                                     : (String) Ops.get(c.tree(c.key(donorKey)), Json.arr(donor.get("path")));
-                            String donorBundle = (String) a2b.get(guid);
+                            String donorBundle = (String) stockMap.get(guid);
                             if (donorBundle == null) throw new Ops.ModError("can't find the bundle of " + donorKey);
-                            outBundles.put(name, buildBundle(c, m, b, base.read(donorBundle)));
+                            writer.add(name,"UABR", buildBundle(c, m, b, base.read(donorBundle)));
                             if (!b.containsKey("deps")) deps.put(name, new ArrayList<>(Json.arr(deps.getOrDefault(donorBundle, new ArrayList<>()))));
                         }
                         if (b.containsKey("deps")) deps.put(name, new ArrayList<>(Json.arr(b.get("deps"))));
                         for (Object d : Json.arr(deps.getOrDefault(name, new ArrayList<>())))
-                            if (!base.byName.containsKey((String) d) && !outBundles.containsKey((String) d)) throw new Ops.ModError("needs " + d + ", which this game version doesn't have");
-                        for (Object g : Json.arr(b.getOrDefault("guids", new ArrayList<>()))) a2b.put((String) g, name);
+                            if (!base.byName.containsKey((String) d) && !outBundles.contains((String) d) && (prior==null || !prior.byName.containsKey(d))) throw new Ops.ModError("needs " + d + ", which this game version doesn't have");
+                        for (Object g : Json.arr(b.getOrDefault("guids", new ArrayList<>()))) {
+                            if(a2b.containsKey(g) && !Objects.equals(a2b.get(g),stockMap.get(g)))throw new Ops.ModError("another mod edits the same item in "+name);
+                            a2b.put((String)g,name);
+                        }
                     }
                 } catch (Ops.ModError | ClassCastException | NullPointerException | IndexOutOfBoundsException e) {
-                    throw new Failed(m, e instanceof Ops.ModError ? e.getMessage() : "doesn't fit this game version (" + e + ")");
+                    throw new IOException(m.name+": "+e.getMessage(),e);
                 }
             }
         }
 
+            if(!editCore) {
+                // For bundle-only selections copy the active core without reserializing it.
+                byte[] encoded=Hdog.encodeManifest(manifest);
+                writer.add("manifest","INFO",encoded);
+                try(Hdog input=new Hdog(prior==null?basePack:new File(outDir,LEGACY_FIRST))){
+                    writer.add(CORE,"UABP",input.read(CORE));
+                }
+                try(Hdog.Writer w=new Hdog.Writer(last)){w.add("manifest","INFO",encoded);}
+                return;
+            }
         c.container.sort((x, y) -> compareUtf8((String) Json.obj(x).get("first"), (String) Json.obj(y).get("first")));
         c.sf.writeTree(c.abObj, c.ab);
         log.log("Writing patched game files…");
         bundle.node(null).data = c.sf.write();
         byte[] core = bundle.write();
         byte[] man = Hdog.encodeManifest(manifest);
-        File first = new File(outDir, FIRST + ".tmp"), last = new File(outDir, LAST + ".tmp");
-        try (Hdog.Writer w = new Hdog.Writer(first)) {
-            w.add("manifest", "INFO", man);
-            w.add(CORE, "UABP", core);
-            for (Map.Entry<String, byte[]> e : outBundles.entrySet()) w.add(e.getKey(), "UABR", e.getValue());
-        }
-        try (Hdog.Writer w = new Hdog.Writer(last)) { w.add("manifest", "INFO", man); }
-        finish(first, new File(outDir, FIRST)); finish(last, new File(outDir, LAST));
+        writer.add("manifest","INFO",man);
+        writer.add(CORE,"UABP",core);
+        try(Hdog.Writer w=new Hdog.Writer(last)){w.add("manifest","INFO",man);}
     }
 
     private static void applyCore(Core c, ModPackage m, Map<String, Object> core, Map<String, Long> locals) throws Exception {
@@ -319,13 +380,6 @@ public final class Patcher {
         sf.writeTree(abo, ab);
         node.data = sf.write();
         return ub.write();
-    }
-
-    private static void finish(File tmp, File dst) throws IOException {
-        dst.delete();
-        if (!tmp.renameTo(dst)) throw new IOException("could not rename " + tmp + " to " + dst);
-        // the game opens packs read/write, so they must be writable by it
-        dst.setReadable(true, false); dst.setWritable(true, false);
     }
 
     private static long newPathId(String seed, SerializedFile sf) throws Exception {

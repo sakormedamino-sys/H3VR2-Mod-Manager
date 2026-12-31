@@ -64,6 +64,7 @@ public final class Hdog implements Closeable {
             out.write(new byte[]{'H', 'D', 'O', 'G', 0});
         }
         public void add(String name, String tag, byte[] data) throws IOException {
+            if(pos+data.length>=0xFFFFFFFFL)throw new IOException("Pack exceeds HDOG limit");
             Entry e = new Entry(); e.name = name; e.tag = tag; e.offset = pos; e.size = data.length;
             out.write(data); pos += data.length; toc.add(e);
         }
