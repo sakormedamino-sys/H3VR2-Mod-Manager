@@ -1,6 +1,19 @@
-# Silky beta 1 test record
+# Silky beta 2 test record
 
-Desktop only. Windows x64, JDK 21, 512 MiB Java heap, stock H3VR2 build 20261221A. The APK has not been run on Android or Quest. A JVM heap limit does not simulate Quest's runtime, permissions, file ordering or performance.
+Beta 2 restores the original HDOG order (manifest, core, item bundles). Beta 1 wrote AK74 at offset 5 when Cursed came first. This is a suspected compatibility issue, not a confirmed diagnosis.
+
+Desktop checks on beta 2 passed for the signed APK, alignment, both solo and mixed 512 MiB builds, 428 edits per pack, and the regression suite. UnityPy resolved FA_CLB_AK74, the AK74 texture and sprite and all three stock dependencies in both outputs. The AK74 bundle matched the earlier V1 pack byte for byte. Quest retest pending. After installing over beta 1, close the game and press Apply selection again.
+
+# Beta 1 test record
+
+Windows x64, JDK 21, 512 MiB Java heap, stock H3VR2 build 20261221A. Desktop patcher results are separate from headset tests.
+
+## Quest 3S / Android API 34
+
+- Signed beta installed alongside the original manager. Cold launch reported success in 299 ms.
+- Confirmed the screen shows build 20261221A, Juggernaut, patrols and Cursed, all initially unchecked. Apply and Remove were disabled before folder access.
+- The access button opened the correct Android permission page for Silky H3VR2 Manager.
+- Verified the current two active HDOG files match their PC backups before live patching. Applying mods and gameplay still pending.
 
 ## Passed on PC
 

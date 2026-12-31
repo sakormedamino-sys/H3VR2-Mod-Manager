@@ -141,8 +141,12 @@ public final class Patcher {
         }
     }
 
+    // Resolve dependencies first. Only hold recipes until the manifest and core are written.
+    private interface BundleJob { void write(Hdog source) throws Exception; }
+
     private static void build(File basePack, List<ModPackage> mods, File outDir, Log log,Hdog.Writer writer,Hdog prior,File last) throws Exception {
         log.log("Reading game content…");
+        List<BundleJob> jobs=new ArrayList<>();
         boolean editCore=false;
         Map<String, Object> manifest; UnityBundle bundle; Core c = new Core();
         Set<String> outBundles = new HashSet<>();
@@ -191,13 +195,11 @@ public final class Patcher {
                         Map<String, Object> opt = Json.obj(oo);
                         if (m.options.contains((String) opt.get("id"))) { editCore=true; applyCore(c, m, Json.obj(opt.get("core")), locals); }
                     }
-                    int count=0;
                     for (Object bo : m.meta.containsKey("bundles") ? Json.arr(m.meta.get("bundles")) : new ArrayList<>()) {
                         Map<String, Object> b = Json.obj(bo);
-                        if(++count%50==0) log.log("Building "+m.name+" / "+count);
                         String name = (String) b.get("name");
                         if (!outBundles.add(name) || base.byName.containsKey(name) || (prior!=null && prior.byName.containsKey(name))) throw new Ops.ModError("bundle " + name + " already exists");
-                        if (b.containsKey("file")) writer.add(name,"UABR", m.entry((String) b.get("file")));
+                        if (b.containsKey("file")) jobs.add(source -> writer.add(name,"UABR",m.entry((String)b.get("file"))));
                         else {
                             // donor: {"item": <item key>} -> that item's prefab bundle, or
                             //        {"key": <object key>, "path": [...]} -> the bundle of the asset GUID at that field
@@ -208,7 +210,7 @@ public final class Patcher {
                                     : (String) Ops.get(c.tree(c.key(donorKey)), Json.arr(donor.get("path")));
                             String donorBundle = (String) stockMap.get(guid);
                             if (donorBundle == null) throw new Ops.ModError("can't find the bundle of " + donorKey);
-                            writer.add(name,"UABR", buildBundle(c, m, b, base.read(donorBundle)));
+                            jobs.add(source -> writer.add(name,"UABR",buildBundle(c,m,b,source.read(donorBundle))));
                             if (!b.containsKey("deps")) deps.put(name, new ArrayList<>(Json.arr(deps.getOrDefault(donorBundle, new ArrayList<>()))));
                         }
                         if (b.containsKey("deps")) deps.put(name, new ArrayList<>(Json.arr(b.get("deps"))));
@@ -225,24 +227,26 @@ public final class Patcher {
             }
         }
 
-            if(!editCore) {
-                // For bundle-only selections copy the active core without reserializing it.
-                byte[] encoded=Hdog.encodeManifest(manifest);
-                writer.add("manifest","INFO",encoded);
-                try(Hdog input=new Hdog(prior==null?basePack:new File(outDir,LEGACY_FIRST))){
-                    writer.add(CORE,"UABP",input.read(CORE));
-                }
-                try(Hdog.Writer w=new Hdog.Writer(last)){w.add("manifest","INFO",encoded);}
-                return;
-            }
-        c.container.sort((x, y) -> compareUtf8((String) Json.obj(x).get("first"), (String) Json.obj(y).get("first")));
-        c.sf.writeTree(c.abObj, c.ab);
-        log.log("Writing patched game files…");
-        bundle.node(null).data = c.sf.write();
-        byte[] core = bundle.write();
-        byte[] man = Hdog.encodeManifest(manifest);
+        // Keep the same physical and table order as stock HDOG packs, including at offset 5.
+        byte[] man=Hdog.encodeManifest(manifest);
         writer.add("manifest","INFO",man);
-        writer.add(CORE,"UABP",core);
+        if(editCore) {
+            c.container.sort((x,y)->compareUtf8((String)Json.obj(x).get("first"),(String)Json.obj(y).get("first")));
+            c.sf.writeTree(c.abObj,c.ab);
+            bundle.node(null).data=c.sf.write();
+            writer.add(CORE,"UABP",bundle.write());
+        } else {
+            try(Hdog input=new Hdog(prior==null?basePack:new File(outDir,LEGACY_FIRST))){
+                writer.add(CORE,"UABP",input.read(CORE));
+            }
+        }
+        try(Hdog source=new Hdog(basePack)){
+            int done=0;
+            for(BundleJob job:jobs){
+                job.write(source);
+                if(++done%50==0)log.log("Built "+done+" of "+jobs.size()+" bundles");
+            }
+        }
         try(Hdog.Writer w=new Hdog.Writer(last)){w.add("manifest","INFO",man);}
     }
 

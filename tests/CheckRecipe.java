@@ -10,6 +10,8 @@ public final class CheckRecipe {
         try(Hdog first=new Hdog(new File(args[1],Patcher.FIRST));
             Hdog last=new Hdog(new File(args[1],Patcher.LAST))) {
             if(!first.manifest().equals(last.manifest()))throw new IOException("Manifest mismatch");
+            if(!first.entries.get(0).name.equals("manifest") || first.entries.get(0).offset!=5 ||
+               !first.entries.get(1).name.equals(Patcher.CORE)) throw new IOException("Wrong pack order");
             Map<String,Object> mapping=Json.obj(last.manifest().get("AssetToBundleMap"));
             for(Object item: Json.arr(m.meta.get("bundles"))){
                 var b=Json.obj(item);
