@@ -1,10 +1,12 @@
-# Silky H3VR2 Manager / Quest beta 2
+# Silky H3VR2 Manager / Quest beta 5
 
-Local fork of [faulteatscabages/H3VR2-Mod-Manager](https://github.com/faulteatscabages/H3VR2-Mod-Manager/tree/9b7bf48ab4b7d8c37c509b7e897f37c71c2436d9) at 9b7bf48. MIT license. Unofficial, with no affiliation to RUST LTD or upstream. See UPSTREAM.md for the original project documentation. See TESTS.md for desktop results and the headset checklist.
+An unofficial fork of [faulteatscabages/H3VR2-Mod-Manager](https://github.com/faulteatscabages/H3VR2-Mod-Manager), based on upstream commit [`9b7bf48`](https://github.com/faulteatscabages/H3VR2-Mod-Manager/tree/9b7bf48ab4b7d8c37c509b7e897f37c71c2436d9). The original manager and its upstream changes are by **faulteatscabages**. Fork-specific manager changes and the Cursed Compatibility mod recipe are by **Silky**. Both are under the MIT License; see [LICENSE](LICENSE) and [CREDITS.md](CREDITS.md).
+
+This is a community fork. It is not affiliated with or endorsed by the upstream author or Rust Ltd. H3VR2 and its game content remain the property of their respective rights holders. See [UPSTREAM.md](UPSTREAM.md) for the retained upstream documentation and [TESTS.md](TESTS.md) for desktop results and the headset checklist.
 
 ## Using the beta
 
-1. Sideload Silky-Manager-1.3-beta2.apk with SideQuest or adb. The app ID is com.silky.h3vr2.manager. The original manager can stay installed.
+1. Sideload Silky-Manager-1.3-beta5.apk with SideQuest or adb. The app ID is com.silky.h3vr2.manager. The original manager can stay installed.
 2. Start H3VR2 once to get the content files, then quit it. Leave at least 2 GB free for Cursed. Larger combinations may need more.
 3. Open Silky H3VR2 Manager under Unknown Sources. Tap Allow access to game files and enable Allow from this source if prompted. Reopen the app if needed.
 4. Use Add mod file for format 2 .h3mod files. Cursed and Juggernaut are optional, bundled choices. The remote catalog offers additional or newer mods when available. App updates from the upstream catalog are disabled.
